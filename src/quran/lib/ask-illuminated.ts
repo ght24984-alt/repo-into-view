@@ -3,7 +3,7 @@ import { readHadithList } from "./hadith-list";
 import { localizeReference } from "./localized-content";
 import { TOPICS } from "./illuminated-topics";
 import { mirrorsOf } from "./mirror";
-import { understandQuestion, type QuestionKind } from "./illuminated-question";
+import { hasAnswerCue, understandQuestion, type QuestionKind } from "./illuminated-question";
 import { findHistoryPassages, loadHistoryChapters, readHistoryChapter, type HistoryBook, type HistoryChapter } from "./history-books";
 export type CorpusEntry = { id: string; label: string; text: string };
 
@@ -310,6 +310,76 @@ export function pickExcerpts(text: string, question: string, maxParts = 2, chunk
   return chosen.map(({ chunk }) => (chunk.length > chunkSize * 1.6 ? `${chunk.slice(0, Math.round(chunkSize * 1.6)).trim()}…` : chunk));
 }
 
+/** A sentence quoted as the direct answer, with the reference it is taken from. */
+export type DirectSentence = { text: string; source: string };
+/** Longest sentence quoted whole; longer ones are cut at their commas. */
+const DIRECT_MAX = 280;
+const DIRECT_MIN = 20;
+
+/** Sentences of a text; a long sentence is divided at its commas into readable pieces. */
+function sentencesOf(text: string): string[] {
+  const units: string[] = [];
+  for (const raw of text.replace(/\[\[[\s\S]*?\]\]/g, "").match(/[^.؟!؛\n]+[.؟!؛]*/g) ?? []) {
+    const sentence = raw.replace(/\s+/g, " ").trim();
+    if (sentence.length <= DIRECT_MAX) { units.push(sentence); continue; }
+    let current = "";
+    for (const clause of sentence.match(/[^،]+،?\s*/g) ?? [sentence]) {
+      if (current && current.length + clause.length > DIRECT_MAX) { units.push(current.trim()); current = ""; }
+      current += clause;
+    }
+    if (current.trim()) units.push(current.trim());
+  }
+  return units.filter((unit) => unit.length >= DIRECT_MIN);
+}
+
+/**
+ * The sentences of the gathered references that answer the question itself: each must
+ * speak of what was asked about, and a sentence worded as an answer to this kind of
+ * question (a ruling for "ما حكم", a reason for "لماذا", a year for "متى"...) comes first.
+ * Sources are given most trusted first; nothing is written that a reference does not say.
+ */
+export function directAnswer(question: string, sources: DirectSentence[], limit = 2): DirectSentence[] {
+  const { kind, focus } = understandQuestion(normalizeArabic(question));
+  const groups = new Map<number, QueryTerm[]>();
+  for (const term of buildQueryTerms(question)) groups.set(term.source, [...(groups.get(term.source) ?? []), term]);
+  const asked = Array.from(groups.values());
+  if (!asked.length) return [];
+  const scored: (DirectSentence & { score: number; mark: string })[] = [];
+  sources.forEach((source, order) => {
+    for (const text of sentencesOf(source.text)) {
+      const norm = normalizeArabic(text);
+      const words = wordsOf(norm);
+      let covered = 0;
+      let exact = 0;
+      for (const group of asked) {
+        const best = Math.max(...group.map((term) => Math.min(1, wordHit(words, term.text)) * (term.original ? 1 : 0.6)));
+        if (best > 0) covered += best;
+        if (best >= 0.8) exact += 1;
+      }
+      // The sentence must name what was asked about, in the question's own words for at least half of it.
+      if (!exact || exact / asked.length < 0.5) continue;
+      let score = covered / asked.length;
+      if (hasAnswerCue(norm, kind)) score *= 2;
+      if (focus && hasAnswerCue(norm, focus)) score *= 1.6;
+      // A question quoted inside a book is not an answer.
+      if (/[؟?]\s*$/.test(text)) score *= 0.3;
+      score *= 1 - order * 0.04;
+      scored.push({ text, source: source.source, score, mark: norm.slice(0, 60) });
+    }
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const chosen: DirectSentence[] = [];
+  const seen = new Set<string>();
+  const floor = (scored[0]?.score ?? 0) * 0.6;
+  for (const item of scored) {
+    if (item.score < floor || chosen.length >= limit) break;
+    if (seen.has(item.mark)) continue;
+    seen.add(item.mark);
+    chosen.push({ text: item.text.replace(/^[،؛:\s]+/, "").replace(/[،؛:\s]+$/, ""), source: item.source });
+  }
+  return chosen;
+}
+
 const shortLabel = (label: string) => label.split(" — ")[0] ?? label;
 const BASMALA = "بسم الله الرحمن الرحيم";
 /** The verse itself; the basmala that opens a surah is not part of its first verse (except al-Fatiha). */
@@ -363,19 +433,29 @@ export function composeAnswer(question: string, verses: CorpusEntry[], excerpts:
   const asked = question.replace(/[؟?]+\s*$/, "").trim();
   const books = [...booksFor(kind), ...REFERENCE_BOOKS.filter((book) => !BOOKS_FOR[kind].includes(book.id))];
   const lead = verses[0];
+  // What the references say on the question itself, before the evidence and the details.
+  const fromBooks = books.flatMap((book) => excerpts.filter((e) => e.book.id === book.id).map((e) => ({ text: e.parts.join("\n"), source: book.title })));
+  const fromHistory = history.map((h) => ({ text: h.parts.join("\n"), source: h.book.title }));
+  const fromHadith = hadith.map((h) => ({ text: h.text, source: (shortLabel(h.label).split(" (")[0] ?? "").trim() }));
+  const fromVerses = verses.map((v) => ({ text: explanationOf(v), source: `التفسير الميسر، ${shortLabel(v.label)}` }));
+  const direct = directAnswer(question, kind === "story" || !lead ? [...fromHistory, ...fromBooks, ...fromVerses, ...fromHadith] : kind === "ruling" || kind === "how" ? [...fromBooks, ...fromHadith, ...fromVerses, ...fromHistory] : [...fromVerses, ...fromBooks, ...fromHadith, ...fromHistory]);
+  const directBlock = direct.length ? `**الجواب المباشر:**\n\n${direct.map((d) => `- ${d.text} *(${d.source})*`).join("\n")}` : "";
   if (lead) {
     const summary = pickExcerpts(explanationOf(lead), question, 2).join(" ");
     parts.push("### خلاصة الجواب");
+    if (directBlock) parts.push(directBlock, "**الدليل من القرآن:**");
     parts.push(`${OPENING[kind](asked)} ${shortLabel(lead.label)}: ﴿${verseOf(lead)}﴾.`);
     if (summary) parts.push(`ومعناه كما في التفسير الميسر: ${summary}`);
   } else if (history[0]) {
     // No verse speaks of it directly (a companion, a later event): the history books lead.
     const first = history[0];
     parts.push("### خلاصة الجواب");
+    if (directBlock) parts.push(directBlock);
     parts.push(`سألتَ عن «${asked}»، وقد جاء خبر ذلك في كتب السيرة والتاريخ، وأقربه ما في ${first.book.title} تحت باب «${first.chapter}»:`);
     parts.push(pickExcerpts(first.parts.join("\n"), question, 1, 320)[0] ?? "");
   } else if (hadith[0]) {
     parts.push("### خلاصة الجواب");
+    if (directBlock) parts.push(directBlock);
     parts.push(`أقرب ما ورد في سؤالك «${asked}» هو ما جاء في ${shortLabel(hadith[0].label)}، ونصه في قسم الأحاديث أدناه.`);
   }
   const highlights: string[] = [];

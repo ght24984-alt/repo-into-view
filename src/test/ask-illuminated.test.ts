@@ -214,3 +214,30 @@ describe("Illuminated Book mentions inside the history books", () => {
     expect(withoutOrigin("من هو أبو لؤلؤة المجوسي")).toBe("من هو ابو لولوه");
   });
 });
+
+import { directAnswer } from "@/quran/lib/ask-illuminated";
+
+describe("Illuminated Book direct answer", () => {
+  const riba = "ذكر الله حال آكلي الربا يوم القيامة وأنهم يقومون من قبورهم كالمصروع. والربا محرم بالكتاب والسنة والإجماع. وقد كانت العرب تتبايع في أسواقها.";
+  it("quotes the sentence that states the ruling, not the first one about the topic", () => {
+    const [first] = directAnswer("ما حكم الربا؟", [{ text: riba, source: "تفسير القرطبي" }]);
+    expect(first).toEqual({ text: "والربا محرم بالكتاب والسنة والإجماع.", source: "تفسير القرطبي" });
+  });
+  it("quotes the sentence that gives the year for a question about time", () => {
+    const text = "سار خالد بن الوليد إلى اليرموك في جيش عظيم من المسلمين. وكانت وقعة اليرموك سنة خمس عشرة من الهجرة.";
+    expect(directAnswer("متى كانت وقعة اليرموك؟", [{ text, source: "البداية والنهاية" }])[0]?.text).toBe("وكانت وقعة اليرموك سنة خمس عشرة من الهجرة.");
+  });
+  it("quotes the sentence that gives the reason for a why question", () => {
+    const text = "الخمر كانت تشرب في الجاهلية كثيرا بين الناس. وحرمت الخمر لأنها تذهب العقل وتوقع العداوة والبغضاء.";
+    expect(directAnswer("لماذا حرمت الخمر؟", [{ text, source: "تفسير السعدي" }])[0]?.text).toContain("لأنها تذهب العقل");
+  });
+  it("says nothing when no sentence speaks of what was asked", () => {
+    expect(directAnswer("ما حكم الربا؟", [{ text: "وأقيموا الصلاة وآتوا الزكاة واركعوا مع الراكعين.", source: "التفسير الميسر" }])).toEqual([]);
+  });
+  it("puts the direct answer at the top of the composed answer", () => {
+    const verse = { id: "q2:275", label: "سورة البقرة، الآية 275 — التفسير الميسر", text: "وأحل الله البيع وحرم الربا\nالتفسير الميسر: وأحل الله البيع وحرم الربا لما فيه من الظلم" };
+    const answer = composeAnswer("ما حكم الربا؟", [verse], [{ book: REFERENCE_BOOKS[1], verse, parts: [riba] }], []);
+    expect(answer.indexOf("**الجواب المباشر:**")).toBeLessThan(answer.indexOf("**الدليل من القرآن:**"));
+    expect(answer).toContain(`- والربا محرم بالكتاب والسنة والإجماع. *(${REFERENCE_BOOKS[1].title})*`);
+  });
+});

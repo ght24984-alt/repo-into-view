@@ -42,10 +42,47 @@ const KINDS: [QuestionKind, RegExp][] = [
   ["meaning", / (معني|ما هو|ما هي|ماهو|ماهي|تعريف|مفهوم|المقصود|المراد|تفسير) /],
 ];
 
+/** The exact thing a question wants to be told: a time, a person, a number, a place, or yes/no. */
+export type QuestionFocus = "when" | "who" | "count" | "where" | "yesno";
+const FOCUS: [QuestionFocus, RegExp][] = [
+  ["when", / (متي|اي سنه|اي عام|اي يوم|اي شهر|في اي وقت|تاريخ) /],
+  ["count", / (كم|عدد) /],
+  ["where", / (اين|اي بلد|اي مكان|اي مدينه|موضع|مكان) /],
+  ["who", /^ (من|ومن) /],
+  ["yesno", /^ هل /],
+];
+
+/**
+ * Words that mark a sentence as answering a kind of question (a ruling states what is
+ * allowed, a "why" gives a reason...). Normalized; matched at the start of a word.
+ */
+const ANSWER_CUES: Record<QuestionKind | QuestionFocus, string[]> = {
+  ruling: ["حرام", "محرم", "حرم", "يحرم", "تحريم", "حلال", "يحل", "احل", "يجوز", "جائز", "جواز", "واجب", "يجب", "وجوب", "فرض", "فريضه", "مكروه", "يكره", "مباح", "مستحب", "يبطل", "باطل", "نهي", "اجماع", "اجمع", "لا باس", "رخص", "كفاره"],
+  virtue: ["اجر", "ثواب", "جزاء", "فضل", "جنه", "مغفره", "غفر", "يحب", "بشر", "درجات", "حسنه", "حسنات", "خير", "رضوان", "يضاعف"],
+  why: ["لان", "لكي", "لئلا", "كي", "حكمه", "سبب", "بسبب", "لاجل", "من اجل", "عله", "وذلك ان", "لما في", "ليكون", "حتي لا"],
+  how: ["ثم", "اولا", "يبدا", "صفه", "كيفيه", "طريقه", "وذلك بان", "بان", "هكذا", "فاذا", "بعد ذلك"],
+  meaning: ["اي", "يعني", "معناه", "معني", "مراد", "مقصود", "تعريف", "اصله", "هو", "هي"],
+  story: ["كان", "لما", "فلما", "خرج", "سار", "ارسل", "بعث", "قتل", "فتح", "هزم", "بويع", "تولي", "ولد", "توفي", "مات"],
+  general: [],
+  when: ["سنه", "عام", "شهر", "يوم", "ليله", "هجره", "بعد", "قبل", "رمضان", "محرم", "رجب", "شعبان", "شوال", "ذي"],
+  count: ["عدد", "واحد", "اثن", "ثلاث", "اربع", "خمس", "ست", "سبع", "ثمان", "تسع", "عشر", "مئه", "مائه", "الف", "[0-9]"],
+  where: ["مكه", "مدينه", "شام", "عراق", "مصر", "يمن", "ارض", "بلد", "قريه", "موضع", "مكان", "جبل", "وادي", "قرب", "عند", "بين"],
+  who: ["هو", "هي", "ابن", "بن", "بنت", "ابو", "صاحب", "امير", "خليفه", "نبي", "رسول", "ملك", "ولد", "توفي"],
+  yesno: ["نعم", "لا يجوز", "يجوز", "ليس", "لم", "لا", "بلي", "انما", "قد"],
+};
+const cuePattern = (words: string[]) => (words.length ? new RegExp(`(?:^| )[وفبلك]?(?:ال)?(?:${words.join("|")})`) : null);
+const CUE_PATTERNS = Object.fromEntries(Object.entries(ANSWER_CUES).map(([name, words]) => [name, cuePattern(words)])) as Record<QuestionKind | QuestionFocus, RegExp | null>;
+
+/** True when a normalized sentence carries a word that marks an answer to this kind of question. */
+export function hasAnswerCue(normalizedSentence: string, type: QuestionKind | QuestionFocus): boolean {
+  return CUE_PATTERNS[type]?.test(normalizedSentence) ?? false;
+}
+
 /** `normalized` is the question after `normalizeArabic`. */
-export function understandQuestion(normalized: string): { kind: QuestionKind; search: string } {
+export function understandQuestion(normalized: string): { kind: QuestionKind; search: string; focus: QuestionFocus | null } {
   const search = normalized.split(" ").map((word) => DIALECT[word] ?? word).join(" ");
   const padded = ` ${search} `;
   const kind = KINDS.find(([, pattern]) => pattern.test(padded))?.[0] ?? "general";
-  return { kind, search };
+  const focus = FOCUS.find(([, pattern]) => pattern.test(padded))?.[0] ?? null;
+  return { kind, search, focus };
 }
