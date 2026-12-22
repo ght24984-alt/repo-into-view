@@ -68,3 +68,5 @@ use the editor.
 - The memorization plan is a home screen whose screens (memorize, review) open through the `/hifz` search params, so each has its own back step and the phone back button returns to the plan.
 - Online books (tafsir, hadith, translations, history) are fetched through `src/quran/lib/mirror.ts`, which retries the same path in the owner's fork (`MIRROR_OWNER`), so content survives if an upstream repository disappears.
 - Bundled videos are H.264 tagged BT.709 limited range, because untagged video lets each phone decoder guess the color matrix and shift the colors.
+- The Android build runs `scripts/android-css-compat.mjs` on the built stylesheet (color-mix opacity → `hsl(var() / a)`, vh before dvh/svh, a `transform` fallback for translate/scale/rotate), because WebViews older than Chrome 111 drop these and show solid gold surfaces and shifted sizes; keep new CSS features covered there.
+- `prepare-asset-pack.mjs` first copies a newer `.output/public` build into `dist/client` (`syncWebBuild`), because outside Lovable the build writes to `.output/public` while Capacitor's `webDir` stays `dist/client`.
