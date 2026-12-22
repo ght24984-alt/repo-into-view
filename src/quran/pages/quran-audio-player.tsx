@@ -162,12 +162,26 @@ export default function QuranAudioPlayer() {
     void fetch(audioSourceUrl)
       .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(String(response.status)))))
       .then(async (blob) => {
-        const timeline = parseMp3Timeline(new Uint8Array(await blob.arrayBuffer()));
-        if (active && timeline) {
-          exactRef.current = { key: sourceKey, blob, timeline };
-          const pending = pendingResumeRef.current;
-          if (pending !== null) { pendingResumeRef.current = null; seekTo(pending, true); }
-        }
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        // Ogg files start with "OggS"; only real MP3 data gets the frame map.
+        const isOgg = bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53;
+        const timeline = isOgg ? null : parseMp3Timeline(bytes);
+        if (!active) return;
+        if (timeline) exactRef.current = { key: sourceKey, blob, timeline };
+        const pending = pendingResumeRef.current;
+        if (pending === null) return;
+        pendingResumeRef.current = null;
+        if (timeline) { seekTo(pending, true); return; }
+        // Ogg recitations have no MP3 frame map: the media element seeks them exactly by itself.
+        const audio = audioRef.current;
+        if (!audio) return;
+        const resume = () => {
+          if (audio.dataset["sourceKey"] !== sourceKey) return;
+          seekAudio(audio, pending);
+          audio.play().then(() => { setPlaying(true); setBuffering(false); }).catch(() => setBuffering(false));
+        };
+        if (audio.readyState >= 1) resume();
+        else audio.addEventListener("loadedmetadata", resume, { once: true });
       })
       .catch(() => { /* Fall back to the media element's own seeking. */ });
     return () => { active = false; };

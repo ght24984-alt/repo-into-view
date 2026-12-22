@@ -4,7 +4,7 @@ The base app retains Quran text, books, quizzes, artwork and fonts. The base app
 
 ## Release
 
-1. Run `bun run cap:sync` from the project root. This builds the static Android shell, keeps the surahs that fit the target in the base web build, copies the remaining murattal MP3/chunks into the asset pack, and syncs Capacitor.
+1. Run `bun run cap:sync` from the project root. This builds the static Android shell, keeps the surahs that fit the target in the base web build, copies the remaining murattal Ogg files/chunks into the asset pack, and syncs Capacitor.
 2. In Android Studio create a signed **Android App Bundle (AAB)**, not a standalone APK.
 3. Upload to Google Play internal testing. Install through the testing link with a tester account. A side-loaded APK does not contain this fast-follow pack.
 4. Check Google Play's device-specific compressed initial download estimate. The 130 MB figure is an estimate (compressed web files + 8 MB allowance + audio) and cannot be guaranteed from source folder sizes; do not report it as confirmed until Play measures the signed bundle.
@@ -12,4 +12,4 @@ The base app retains Quran text, books, quizzes, artwork and fonts. The base app
 
 The preparation dialog uses real Play progress, closes once the pack location exists, and is not shown on the web. It re-checks availability each launch, never uses a saved completion flag or fixed native file path. It displays neutral preparation wording but does not suppress Google Play's network-consent dialogs.
 
-Generated pack media is recreated by `cap:sync`; do not hand-copy it into the repository. Raw public audio is about 219 MiB, but that is not the compressed Play download size. Splitting distribution does not reduce the final storage used after preparation.
+Generated pack media is recreated by `cap:sync`; do not hand-copy it into the repository. Raw public audio is about 159 MiB, but that is not the compressed Play download size. Splitting distribution does not reduce the final storage used after preparation.
