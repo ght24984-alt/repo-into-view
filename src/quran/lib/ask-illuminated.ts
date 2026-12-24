@@ -19,6 +19,7 @@ const STOP_WORDS = new Set([
   "الله", "لله", "فضل", "كيفيه", "طريقه", "احكام", "انواع", "اقسام", "تعريف", "مفهوم", "شروط", "قصه", "ايه", "ايات", "سوره", "ماذا", "قال", "يقول", "ورد", "جاء", "القران", "اذكر", "اشرح",
   "علي", "متي", "ليس", "يجوز", "تجوز", "جائز", "يجب", "اعرف", "اخبرني", "حدثني", "عرفني", "يوجد", "هناك", "موضوع", "بخصوص", "نبذه", "معلومات",
   "صلي", "عليه", "وسلم", "رضي", "عنه", "عنها", "عنهما", "عنهم", "سبحانه", "تعالي", "حدث", "فعل", "اسلام", "دين", "شرع", "شرعي",
+  "ممكن", "سوال", "اسال", "عندي", "تقول", "قل", "وضح", "بالتفصيل", "باختصار", "ارجو", "رجاء", "طيب", "يا", "شيء", "افعل", "هكذا", "لان", "ثواب", "سبب", "اسباب", "حكمه", "كم", "عدد", "فرق", "اركان", "واجبات", "صحيح", "حقيقه", "دليل", "ادله",
   "انا", "وانا", "انت", "نحن", "اني", "لي", "لو", "اذا", "حين", "عندما", "وقت", "اثناء", "خلال", "حال", "كانت", "كانوا", "يكن", "ابو", "ابا", "بن", "ابن", "بنت", "غزوه", "معركه", "سيره", "تاريخ",
 ]);
 
@@ -27,6 +28,7 @@ let cachedIndex: IndexedEntry[] | null = null;
 
 export function normalizeArabic(input: string): string {
   return input
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
     .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\uFEFF]/g, "")
     .replace(/[أإآٱ]/g, "ا")
     .replace(/ة/g, "ه")
@@ -360,7 +362,15 @@ export function directAnswer(question: string, sources: DirectSentence[], limit 
       if (!exact || exact / asked.length < 0.5) continue;
       let score = covered / asked.length;
       if (hasAnswerCue(norm, kind)) score *= 2;
-      if (focus && hasAnswerCue(norm, focus)) score *= 1.6;
+      if (focus && hasAnswerCue(norm, focus)) score *= 2;
+      // "هل ...؟" with no word of ruling in it is still answered by the sentence that states the ruling.
+      if (focus === "yesno" && kind !== "ruling" && hasAnswerCue(norm, "ruling")) score *= 1.5;
+      // A year or a number is told in figures or in number words.
+      if ((focus === "when" || focus === "count") && /[0-9]|(?:^| )(?:ال)?(?:ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر|مئ|مائ|الف)/.test(norm)) score *= 1.3;
+      // A chain of narrators is not the answer; the saying after it is.
+      if ((norm.match(/(?:^| )(?:حدثنا|حدثني|اخبرنا|اخبرني|انبانا)(?= )/g)?.length ?? 0) >= 2) score *= 0.4;
+      // Among sentences that answer equally, the shorter one is the clearer answer.
+      score /= 1 + norm.length / 1200;
       // A question quoted inside a book is not an answer.
       if (/[؟?]\s*$/.test(text)) score *= 0.3;
       score *= 1 - order * 0.04;
@@ -438,7 +448,7 @@ export function composeAnswer(question: string, verses: CorpusEntry[], excerpts:
   const fromHistory = history.map((h) => ({ text: h.parts.join("\n"), source: h.book.title }));
   const fromHadith = hadith.map((h) => ({ text: h.text, source: (shortLabel(h.label).split(" (")[0] ?? "").trim() }));
   const fromVerses = verses.map((v) => ({ text: explanationOf(v), source: `التفسير الميسر، ${shortLabel(v.label)}` }));
-  const direct = directAnswer(question, kind === "story" || !lead ? [...fromHistory, ...fromBooks, ...fromVerses, ...fromHadith] : kind === "ruling" || kind === "how" ? [...fromBooks, ...fromHadith, ...fromVerses, ...fromHistory] : [...fromVerses, ...fromBooks, ...fromHadith, ...fromHistory]);
+  const direct = directAnswer(question, kind === "story" || !lead ? [...fromHistory, ...fromBooks, ...fromVerses, ...fromHadith] : kind === "ruling" || kind === "how" ? [...fromBooks, ...fromHadith, ...fromVerses, ...fromHistory] : [...fromVerses, ...fromBooks, ...fromHadith, ...fromHistory], kind === "ruling" || kind === "how" ? 3 : 2);
   const directBlock = direct.length ? `**الجواب المباشر:**\n\n${direct.map((d) => `- ${d.text} *(${d.source})*`).join("\n")}` : "";
   if (lead) {
     const summary = pickExcerpts(explanationOf(lead), question, 2).join(" ");
@@ -748,7 +758,10 @@ export async function askIlluminated(question: string, language: AppLanguage = q
     const verseCoversAll = coversEveryWord(trimmed, index.quran);
     const person = personOf(trimmed);
     // A hadith is quoted only when it covers the question, not for one shared word.
-    const hadith = searchCorpus(trimmed, sunan.length ? [...index.hadith, ...sunan] : index.hadith, kind === "ruling" ? 3 : 2, 0.75);
+    const hadithPool = sunan.length ? [...index.hadith, ...sunan] : index.hadith;
+    let hadith = searchCorpus(trimmed, hadithPool, kind === "ruling" || kind === "virtue" || kind === "how" ? 3 : 2, 0.75);
+    // Nothing answers the whole question: the hadiths nearest to it are better than no answer.
+    if (!verses.length && !hadith.length && !chapters.length) hadith = searchCorpus(trimmed, hadithPool, 2, 0.5);
     if (!verses.length && !hadith.length && !chapters.length) {
       return { ok: false, error: "لم أجد نصًا مطابقًا في القرآن والتفسير الموثق. جرّب إعادة صياغة السؤال بكلمات أوضح." };
     }

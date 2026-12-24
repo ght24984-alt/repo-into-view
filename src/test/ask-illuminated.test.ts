@@ -71,7 +71,7 @@ describe("Illuminated Book answer written from references", () => {
   it("writes a summary, then each book under its own heading, then hadith", () => {
     const hadith = { id: "muslim:5", label: "صحيح مسلم، الحديث 5", text: "لعن رسول الله آكل الربا" };
     const answer = composeAnswer("ما حكم الربا؟", [verse], [{ book, verse, parts: ["الربا محرم بالإجماع."] }], [hadith]);
-    const order = ["### خلاصة الجواب", "﴿وأحل الله البيع وحرم الربا﴾", "لما فيه من الظلم", `### ${book.heading} — ${book.title}`, "الربا محرم بالإجماع.", "### من الأحاديث", "لعن رسول الله آكل الربا"].map((piece) => answer.indexOf(piece));
+    const order = ["### خلاصة الجواب", "﴿وأحل الله البيع وحرم الربا﴾", "لما فيه من الظلم", `### ${book.heading} — ${book.title}`, "الربا محرم بالإجماع.", "### من الأحاديث", "لعن رسول الله آكل الربا"].map((piece) => answer.lastIndexOf(piece));
     expect(order.every((position) => position >= 0)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
   });
@@ -239,5 +239,28 @@ describe("Illuminated Book direct answer", () => {
     const answer = composeAnswer("ما حكم الربا؟", [verse], [{ book: REFERENCE_BOOKS[1], verse, parts: [riba] }], []);
     expect(answer.indexOf("**الجواب المباشر:**")).toBeLessThan(answer.indexOf("**الدليل من القرآن:**"));
     expect(answer).toContain(`- والربا محرم بالكتاب والسنة والإجماع. *(${REFERENCE_BOOKS[1].title})*`);
+  });
+});
+
+describe("Illuminated Book reads the question past its wording", () => {
+  it("ignores a greeting and polite words around the question", () => {
+    const plain = understandQuestion(normalizeArabic("من هو خالد بن الوليد؟"));
+    const polite = understandQuestion(normalizeArabic("السلام عليكم ورحمة الله وبركاته، لو سمحت من هو خالد بن الوليد؟ جزاكم الله خيرا"));
+    expect(polite).toEqual(plain);
+    expect(polite.focus).toBe("who");
+  });
+
+  it("treats conditions and nullifiers as questions of ruling", () => {
+    expect(understandQuestion(normalizeArabic("ما شروط الصلاة؟")).kind).toBe("ruling");
+    expect(understandQuestion(normalizeArabic("ايش نواقض الوضوء")).kind).toBe("ruling");
+  });
+
+  it("quotes the saying, not the chain of narrators", () => {
+    const answer = directAnswer("ما حكم الربا؟", [{ source: "كتاب", text: "حدثنا فلان قال حدثنا فلان عن فلان في باب الربا.\nالربا حرام وهو من الكبائر." }], 1);
+    expect(answer.map((a) => a.text)).toEqual(["الربا حرام وهو من الكبائر."]);
+  });
+
+  it("reads Arabic-Indic figures as numbers", () => {
+    expect(normalizeArabic("سنة ١٥ للهجرة")).toBe("سنه 15 للهجره");
   });
 });
